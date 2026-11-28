@@ -38,6 +38,6 @@ Every sort is checked against `std::sort`. A random probe route with zero digit 
 - `geblomi_full` — `geblomi::sort` with CountLess, routed as plain `std::less<>`
 - `geblomi_fallback` — `geblomi::sort` with CountComp (not in `r_star`)
 
-`r_star` is the strictly fewest comparator calls among pdq_full, std_sort_full, and geblomi_full. Ties prefer pdq, then std, then geblomi. Digit reads are not ranked.
+`r_star` is the strictly lowest combined cost among pdq_full, std_sort_full, and geblomi_full, where combined cost = comparator calls + radix digit reads, weighted 1:1 (pdq and std read no digits). Ties prefer pdq, then std, then geblomi. Before the natural-run merge route, `r_star` ranked comparator calls only and did not rank digit reads; that let radix trials look free. The 1:1 weight is the simplest defensible choice and was fixed before the table was re-run, not tuned.
 
 Comparisons on the radix route are not the comparison model (digit reads are the cost there, and the log2 n! bound applies only to comparison routes).

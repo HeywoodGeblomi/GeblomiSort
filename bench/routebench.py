@@ -47,7 +47,7 @@ def mean(xs):
 
 def describe(rows):
     n = len(rows)
-    print("route,mean_cmps,mean_digits,mean_ns,win_rate")
+    print("route,mean_cmps,mean_digits,mean_cost,mean_ns,win_rate")
     for key, ccol, dcol, ncol in (
         ("pdq_full", "c_pdq", None, "ns_pdq"),
         ("std_sort_full", "c_std", None, "ns_std"),
@@ -57,10 +57,12 @@ def describe(rows):
         digits = [int(r[dcol]) for r in rows] if dcol else [0] * n
         ns = [int(r[ncol]) for r in rows if ncol in r and r[ncol] != ""]
         wins = sum(1 for r in rows if r["r_star"] == key)
-        print(f"{key},{mean(cmps):.2f},{mean(digits):.2f},{mean(ns):.0f},{wins / n:.4f}")
+        # mean_cost = comparator calls + digit reads, 1:1 (the cost r_star ranks by)
+        cost = [c + d for c, d in zip(cmps, digits)]
+        print(f"{key},{mean(cmps):.2f},{mean(digits):.2f},{mean(cost):.2f},{mean(ns):.0f},{wins / n:.4f}")
     fb = [int(r["c_geb_fb"]) for r in rows]
     fb_ns = [int(r["ns_geb_fb"]) for r in rows if r.get("ns_geb_fb")]
-    print(f"geblomi_fallback,{mean(fb):.2f},0.00,{mean(fb_ns):.0f},n/a")
+    print(f"geblomi_fallback,{mean(fb):.2f},0.00,{mean(fb):.2f},{mean(fb_ns):.0f},n/a")
     print(
         "note,comparisons on the radix route are not the comparison model "
         "(digit reads are the cost there, and the log2 n! bound applies only "

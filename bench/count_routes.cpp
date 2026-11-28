@@ -87,13 +87,14 @@ TimedCount time_count_sorted(const std::vector<std::int64_t>& src,
         std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count())};
 }
 
-const char* route_name(geblomi::Route route) {
+const char* route_name(geblomi::Route2 route) {
     switch (route) {
-    case geblomi::Route::Small: return "small";
-    case geblomi::Route::Sorted: return "sorted";
-    case geblomi::Route::Reverse: return "reverse";
-    case geblomi::Route::Patterned: return "patterned";
-    case geblomi::Route::Random: return "random";
+    case geblomi::Route2::Small: return "small";
+    case geblomi::Route2::Sorted: return "sorted";
+    case geblomi::Route2::Reverse: return "reverse";
+    case geblomi::Route2::Merge: return "merge";
+    case geblomi::Route2::Patterned: return "patterned";
+    case geblomi::Route2::Random: return "random";
     }
     return "unknown";
 }
@@ -102,14 +103,20 @@ const char* GENS[] = {
     "random", "already-sorted", "reverse", "organ-pipe",
     "two-value", "noisy_ramp", "biased_walk"};
 
-const char* star_of(std::uint64_t c_pdq, std::uint64_t c_std, std::uint64_t c_geb) {
+// Combined cost per trial = comparator calls + radix digit reads, weighted 1:1.
+// pdq_full and std_sort_full read no digits, so their cost is their comparator calls.
+// geblomi_full costs c_geb + d_geb. The 1:1 weight is the simplest defensible choice
+// (one comparator call or one digit read is one counted operation). It is stated, not
+// tuned: it was fixed before the table was re-run. Counting digit reads is what keeps a
+// radix trial from looking free. Ties still prefer pdq, then std, then geblomi.
+const char* star_of(std::uint64_t c_pdq, std::uint64_t c_std, std::uint64_t c_geb, std::uint64_t d_geb) {
     std::uint64_t best = c_pdq;
     const char* name = "pdq_full";
     if (c_std < best) {
         best = c_std;
         name = "std_sort_full";
     }
-    if (c_geb < best) {
+    if (c_geb + d_geb < best) {
         name = "geblomi_full";
     }
     return name;
@@ -128,8 +135,6 @@ int main() {
             auto s = make_array(gen, static_cast<std::uint64_t>(seed));
             auto ref = s;
             std::sort(ref.begin(), ref.end());
-
-            const char* route = route_name(geblomi::probe(s.begin(), s.end()).route);
 
             auto pdq = time_count_sorted(s, ref, "pdq_full", gen, seed,
                 [](auto& copy, std::uint64_t& n) {
@@ -153,10 +158,12 @@ int main() {
             }
 
             // Plain std::less<> route. CountLess is routed like std::less<>.
+            // The route is the one sort_routed actually took (full-scan run detection first).
             geb_meter::reset();
+            const char* route = "unknown";
             auto geb = time_count_sorted(s, ref, "geblomi_full", gen, seed,
-                [](auto& copy, std::uint64_t& n) {
-                    geblomi::sort(copy.begin(), copy.end(), geb_meter::CountLess{});
+                [&route](auto& copy, std::uint64_t& n) {
+                    route = route_name(geblomi::sort_routed(copy.begin(), copy.end(), geb_meter::CountLess{}));
                     n = geb_meter::cmp;
                 });
             const std::uint64_t digits = geb_meter::digit;
@@ -178,7 +185,7 @@ int main() {
                 require_sorted("geblomi_std_less", gen, seed, plain, ref);
             }
 
-            const char* star = star_of(pdq.cmps, stds.cmps, geb.cmps);
+            const char* star = star_of(pdq.cmps, stds.cmps, geb.cmps, digits);
             std::cout << gen << "," << seed;
             for (int i = 0; i < PROBE; ++i) std::cout << "," << s[i];
             std::cout << "," << pdq.cmps << "," << stds.cmps << "," << geb.cmps

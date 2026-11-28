@@ -4,7 +4,7 @@ C++20 header-only adaptive hybrid 1-D sort.
 
 **Include:** `#include "GeblomiSort.hpp"` with `-I public/geblomi-sort`
 
-**Routes on:** a short probe then early-exit / Verge-style / pdqsort / ska_sort.
+**Routes on:** a full scan for natural runs (sorted, reverse, or a natural-run merge when there are few runs), then a short probe and Verge-style / pdqsort / ska_sort for everything else. See [Adaptive comparison bound](#adaptive-comparison-bound-a-preregd-gate).
 
 **Does not claim:** not photonic, no χ, not “beats pdq everywhere.”
 
@@ -37,7 +37,13 @@ python3 bench/routebench.py --oracle bench/oracle.csv
 
 CI: `.github/workflows/ace.yml` (correctness, sorted/reverse fast path, pointer dispatch with a timeout, n=1024 routebench, charged int/int64 × O2/O3).
 
+## Adaptive comparison bound: a prereg'd gate
+
+On int64 input made of k natural runs, the natural-run merge route **meets** the adaptive instance bound B = log2(n!/prod r_i!) + n within 1.25x, counted in comparator calls. It is not a beat of any lower bound. The first version of this route failed the same test (10 of 28 cells on the original seeds), the cause was found in the source, and the fix passed 28 of 28 on fresh seeds. The merge route uses up to n/2 extra elements, so the extra-memory claim is now route-specific (see [`NON_CLAIMS.md`](./NON_CLAIMS.md)). Full story, tables, caveats and pre-registration hashes: [`docs/ADAPTIVE_BOUND.md`](./docs/ADAPTIVE_BOUND.md).
+
 ## Bench (descriptive, n=1024, 210 trials)
+
+*This table and the cells under "Locked charged surface" were measured on header `5e8b36f`, before the natural-run merge route. They are left as measured and do not describe the merge route. The table's `win_rate` ranked comparator calls only; `bench/routebench.py` and `bench/count_routes.cpp` now rank comparator calls plus digit reads, 1:1 (see `bench/README.md`).*
 
 `geblomi_full` counts the plain `std::less<>` call (`geblomi::sort(begin, end)`). `geblomi_fallback` is a custom comparator on the same inputs: random scalars then take pdqsort, and a reversed input is re-sorted after `std::reverse`. The previous geblomi row was that fallback (mean_cmps 9258.30).
 

@@ -1,0 +1,8 @@
+Sat Nov 28 11:58:12 EST 2026
+Linux 6.12.113+ x86_64
+CPU(s):                                  8
+Model name:                              Intel(R) Xeon(R) Processor
+L3 cache:                                320 MiB (1 instance)
+g++ (Debian 14.2.0-19) 14.2.0
+flags: g++ -O2 -std=c++20 (v2/Makefile)
+pinned: taskset -c 2

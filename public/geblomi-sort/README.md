@@ -53,7 +53,8 @@ int main() {
 |-----------|--------|
 | Fully sorted | No-op |
 | Fully reverse | Reverse (then residual if needed) |
-| Few long runs, low direction-change (e.g. organpipe) | Verge / RunMerge |
+| Few natural runs (at most 128, average run at least 8), e.g. organpipe | Natural-run merge (powersort policy, galloping). Uses up to n/2 extra elements. |
+| Few long runs that fall outside the merge route's limits | Verge / RunMerge (earlier route) |
 | Random-like integers + default compare | Ska radix |
 | Everything else | pdqsort |
 
@@ -85,7 +86,7 @@ Expect `ALL_RELEASE_GATE_OK=1`.
 
 ## Limitations (honest)
 
-1. **CAP = 2** on element-span run promotion: only very few direction changes qualify for long-run Verge promotion. **3–8 reversed/interleaved long runs** may fall through to pdqsort (~10–12 ms class at 1M). Documented residual, not a silent bug.
+1. **CAP = 2** on element-span run promotion applies to the older sampled Verge route. Input with at most 128 natural runs (average run at least 8) now takes the natural-run merge route instead, which does not depend on CAP; see `docs/ADAPTIVE_BOUND.md` in the repository. The merge route uses up to n/2 extra elements, so "low extra memory" in the table above is route-specific.
 2. Sorted and reverse are confirmed on every adjacent pair. Patterned-vs-random routing is still **sampling-based** — adversarial layouts can mis-route (pdqsort residual still sorts correctly).
 3. Ska path is aimed at **scalar integers** with default ordering; custom comparators use pdqsort.
 4. **2-D / Implosion** work is experimental and unsupported in this tag.

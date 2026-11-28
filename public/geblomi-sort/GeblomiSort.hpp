@@ -10,7 +10,8 @@
  *
  * Features:
  *   - Extremely low-overhead adaptive routing
- *   - O(1) extra memory even on adversarial inputs
+ *   - O(1) extra memory on the early-exit, radix and pdqsort routes. The
+ *     natural-run merge route uses up to n/2 extra elements (see NON_CLAIMS.md)
  *   - Full custom comparator support
  *   - Early exits for sorted / reverse data
  *   - Matches Ska Sort on pure random integers
@@ -2030,7 +2031,8 @@ bool ska_sort_copy(It begin, It end, OutIt buffer_begin)
  *      and correctly sized arrays (run_starts has space for sentinel).
  *   2. All core templates use valid C++20 constrained syntax.
  *   3. Custom comparator support retained.
- *   4. Strict O(1) extra memory even on adversarial inputs.
+ *   4. O(1) extra memory on the early-exit, radix and pdqsort routes
+ *      (the natural-run merge route added later uses up to n/2 elements).
  *   5. All previous safety properties (underflow-free probe, concepts,
  *      collect-then-reverse, tail verification) retained.
  *
@@ -2252,25 +2254,230 @@ void verge_style_patterned(It begin, It end, Compare comp = Compare{}) {
 }
 
 // ---------------------------------------------------------------------------
+// Natural-run merge route.
+// Full-scan run detection (no sampling), powersort merge policy, galloping
+// merge. Replaces "reverse descending runs, then pdqsort" for low run-count
+// input. Extra memory: one buffer of min(|A|,|B|) elements per merge, at most
+// n/2 elements (NOT O(1); see NON_CLAIMS.md and docs/ADAPTIVE_BOUND.md).
+// ---------------------------------------------------------------------------
+enum class Route2 { Small, Sorted, Reverse, Merge, Patterned, Random };
+
+constexpr size_t kMergeMaxRuns = 128;    // more natural runs than this: not the merge route
+constexpr size_t kMergeMinAvgRun = 8;    // average run shorter than this: not the merge route
+constexpr size_t kMinGallop = 7;         // consecutive wins before galloping
+
+// Bench-only hook, off by default: define GEB_TRACK_BUF before including this header
+// to record the largest merge scratch buffer (in elements) in g_merge_buf_peak.
+#ifdef GEB_TRACK_BUF
+inline size_t g_merge_buf_peak = 0;
+#endif
+
+// Number of leading elements for which pred is true (pred is true on a prefix).
+template <typename It, typename Pred>
+size_t count_prefix(It first, size_t len, Pred pred) {
+    if (len == 0 || !pred(*first)) return 0;
+    size_t lo = 0, step = 1, hi = 1;
+    while (hi < len && pred(*(first + hi))) { lo = hi; step <<= 1; hi = lo + step; }
+    if (hi > len) hi = len;
+    while (lo + 1 < hi) {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (pred(*(first + mid))) lo = mid; else hi = mid;
+    }
+    return hi;
+}
+
+// A = [a, a+la) is copied to tmp; B = [a+la, a+la+lb) stays; la <= lb.
+template <typename It, typename T, typename Compare>
+void merge_lo(It a, size_t la, size_t lb, T* tmp, Compare& comp) {
+    It b = a + static_cast<std::ptrdiff_t>(la);
+    It bend = b + static_cast<std::ptrdiff_t>(lb);
+    std::move(a, b, tmp);
+    It dest = a;
+    size_t i = 0, wa = 0, wb = 0;
+    It bj = b;
+    for (;;) {
+        if (comp(*bj, tmp[i])) {
+            *dest = std::move(*bj); ++dest; ++bj; ++wb; wa = 0;
+            if (bj == bend) break;
+        } else {
+            *dest = std::move(tmp[i]); ++dest; ++i; ++wa; wb = 0;
+            if (i == la) return;
+        }
+        if (wa >= kMinGallop) {
+            const size_t k = count_prefix(tmp + i, la - i, [&](const T& x) { return !comp(*bj, x); });
+            std::move(tmp + i, tmp + i + k, dest);
+            dest += static_cast<std::ptrdiff_t>(k); i += k; wa = 0;
+            if (i == la) return;
+        } else if (wb >= kMinGallop) {
+            const size_t k = count_prefix(bj, static_cast<size_t>(bend - bj), [&](const T& x) { return comp(x, tmp[i]); });
+            std::move(bj, bj + static_cast<std::ptrdiff_t>(k), dest);
+            dest += static_cast<std::ptrdiff_t>(k); bj += static_cast<std::ptrdiff_t>(k); wb = 0;
+            if (bj == bend) break;
+        }
+    }
+    std::move(tmp + i, tmp + la, dest);  // B exhausted: rest of A
+}
+
+// B = [a+la, a+la+lb) is copied to tmp; A stays; la > lb. Merges from the back.
+template <typename It, typename T, typename Compare>
+void merge_hi(It a, size_t la, size_t lb, T* tmp, Compare& comp) {
+    It b = a + static_cast<std::ptrdiff_t>(la);
+    std::move(b, b + static_cast<std::ptrdiff_t>(lb), tmp);
+    It dest = b + static_cast<std::ptrdiff_t>(lb);
+    It ai = b;               // one past remaining A
+    size_t j = lb, wa = 0, wb = 0;
+    for (;;) {
+        if (comp(tmp[j - 1], *(ai - 1))) {
+            --dest; --ai; *dest = std::move(*ai); ++wa; wb = 0;
+            if (ai == a) break;
+        } else {
+            --dest; --j; *dest = std::move(tmp[j]); ++wb; wa = 0;
+            if (j == 0) return;
+        }
+        if (wa >= kMinGallop) {
+            const size_t k = count_prefix(std::reverse_iterator<It>(ai), static_cast<size_t>(ai - a),
+                                          [&](const T& x) { return comp(tmp[j - 1], x); });
+            std::move_backward(ai - static_cast<std::ptrdiff_t>(k), ai, dest);
+            dest -= static_cast<std::ptrdiff_t>(k); ai -= static_cast<std::ptrdiff_t>(k); wa = 0;
+            if (ai == a) break;
+        } else if (wb >= kMinGallop) {
+            const size_t k = count_prefix(std::reverse_iterator<T*>(tmp + j), j,
+                                          [&](const T& x) { return !comp(x, *(ai - 1)); });
+            for (size_t t = 0; t < k; ++t) { --dest; --j; *dest = std::move(tmp[j]); }
+            wb = 0;
+            if (j == 0) return;
+        }
+    }
+    std::move(tmp, tmp + j, a);  // A exhausted: rest of B
+}
+
+// Merge adjacent runs [a, a+la) and [a+la, a+la+lb).
+template <typename It, typename T, typename Compare>
+void merge_adjacent(It a, size_t la, size_t lb, std::vector<T>& buf, Compare& comp) {
+    It b = a + static_cast<std::ptrdiff_t>(la);
+    // Elements of A that are <= B[0] are already in place.
+    const size_t k = count_prefix(a, la, [&](const T& x) { return !comp(*b, x); });
+    if (k == la) return;
+    a += static_cast<std::ptrdiff_t>(k); la -= k;
+    // Elements of B that are >= A.last are already in place.
+    const size_t lb2 = count_prefix(b, lb, [&](const T& x) { return comp(x, *(a + static_cast<std::ptrdiff_t>(la) - 1)); });
+    const size_t need = std::min(la, lb2);
+    if (buf.size() < need) buf.resize(need);
+#ifdef GEB_TRACK_BUF
+    if (need > g_merge_buf_peak) g_merge_buf_peak = need;
+#endif
+    if (la <= lb2) merge_lo(a, la, lb2, buf.data(), comp);
+    else merge_hi(a, la, lb2, buf.data(), comp);
+}
+
+// Powersort node power (Munro and Wild). Runs [s1, s1+n1) and [s1+n1, s1+n1+n2) of an array of n.
+inline int powersort_power(size_t s1, size_t n1, size_t n2, size_t n) {
+    int result = 0;
+    size_t a = 2 * s1 + n1;
+    size_t b = a + n1 + n2;
+    for (;;) {
+        ++result;
+        if (a >= n) { a -= n; b -= n; }
+        else if (b >= n) break;
+        a <<= 1; b <<= 1;
+    }
+    return result;
+}
+
+// Full-scan natural-run detection. Returns true if it sorted [begin, end).
+// Returns false, leaving the input untouched, if the input is not low-run-count.
+template <RandomAccessIterator It, typename Compare>
+bool natural_merge_route(It begin, It end, Compare& comp, Route2& route) {
+    using T = typename std::iterator_traits<It>::value_type;
+    const size_t n = static_cast<size_t>(end - begin);
+    std::array<It, kMergeMaxRuns + 1> starts;
+    std::array<char, kMergeMaxRuns> desc;
+    size_t cnt = 0;
+    It i = begin;
+    while (i != end) {
+        if (cnt == kMergeMaxRuns) return false;
+        starts[cnt] = i;
+        It j = i + 1;
+        bool d = false;
+        if (j != end) {
+            if (comp(*j, *i)) {                       // strictly descending run
+                d = true; ++j;
+                while (j != end && comp(*j, *(j - 1))) ++j;
+            } else {                                  // non-descending run
+                ++j;
+                while (j != end && !comp(*j, *(j - 1))) ++j;
+            }
+        }
+        desc[cnt] = d ? 1 : 0;
+        ++cnt;
+        i = j;
+    }
+    starts[cnt] = end;
+    if (cnt == 1) {
+        if (desc[0]) { std::reverse(begin, end); route = Route2::Reverse; }
+        else route = Route2::Sorted;
+        return true;
+    }
+    if (n < kMergeMinAvgRun * cnt) return false;
+
+    for (size_t r = 0; r < cnt; ++r)
+        if (desc[r]) std::reverse(starts[r], starts[r + 1]);
+
+    struct Pending { size_t start, len; int power; };
+    std::array<Pending, kMergeMaxRuns + 1> stack;
+    size_t sp = 0;
+    std::vector<T> buf;
+    size_t cur_s = 0, cur_l = static_cast<size_t>(starts[1] - starts[0]);
+    for (size_t r = 1; r < cnt; ++r) {
+        const size_t next_s = static_cast<size_t>(starts[r] - begin);
+        const size_t next_l = static_cast<size_t>(starts[r + 1] - starts[r]);
+        const int p = powersort_power(cur_s, cur_l, next_l, n);
+        while (sp > 0 && stack[sp - 1].power > p) {
+            const Pending left = stack[--sp];
+            merge_adjacent(begin + static_cast<std::ptrdiff_t>(left.start), left.len, cur_l, buf, comp);
+            cur_s = left.start; cur_l += left.len;
+        }
+        stack[sp++] = Pending{cur_s, cur_l, p};
+        cur_s = next_s; cur_l = next_l;
+    }
+    while (sp > 0) {
+        const Pending left = stack[--sp];
+        merge_adjacent(begin + static_cast<std::ptrdiff_t>(left.start), left.len, cur_l, buf, comp);
+        cur_s = left.start; cur_l += left.len;
+    }
+    route = Route2::Merge;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
 // Main entry — std::sort compatible + fully constrained
 // ---------------------------------------------------------------------------
 template <RandomAccessIterator It, typename Compare = std::less<>>
-void sort(It begin, It end, Compare comp = Compare{}) {
+Route2 sort_routed(It begin, It end, Compare comp = Compare{}) {
     using T = typename std::iterator_traits<It>::value_type;
     const size_t n = static_cast<size_t>(end - begin);
-    if (n < 2) return;
+    if (n < 2) return Route2::Small;
+
+    if (n >= 64) {
+        Route2 mr = Route2::Merge;
+        if (natural_merge_route(begin, end, comp, mr)) return mr;
+    }
 
     const ProbeResult pr = probe(begin, end, comp);
+    Route2 taken = Route2::Random;
 
     switch (pr.route) {
     case Route::Small:
+        taken = Route2::Small;
         pdqsort(begin, end, comp);
         break;
 
     case Route::Sorted:
+        taken = Route2::Sorted;
         break;
 
     case Route::Reverse:
+        taken = Route2::Reverse;
         std::reverse(begin, end);
         // For the default less<> comparator the reverse produces a sorted sequence.
         // For greater<> or any custom comparator the meaning of "Reverse" depends
@@ -2282,10 +2489,12 @@ void sort(It begin, It end, Compare comp = Compare{}) {
         break;
 
     case Route::Patterned:
+        taken = Route2::Patterned;
         verge_style_patterned(begin, end, comp);
         break;
 
     case Route::Random:
+        taken = Route2::Random;
         if constexpr (supports_ska_sort<T>) {
             if constexpr (std::is_same_v<Compare, std::less<T>> ||
                           std::is_same_v<Compare, std::less<>>) {
@@ -2298,6 +2507,12 @@ void sort(It begin, It end, Compare comp = Compare{}) {
         }
         break;
     }
+    return taken;
+}
+
+template <RandomAccessIterator It, typename Compare = std::less<>>
+void sort(It begin, It end, Compare comp = Compare{}) {
+    (void)sort_routed(begin, end, comp);
 }
 
 // Convenience overloads

@@ -153,10 +153,7 @@ Author: Heywood Geblomi
 
 ## License
 
-**Dual licensed.**
-
-- Non-commercial / research / evaluation / non-production → **AGPLv3** (see [LICENSE](LICENSE) and [LICENSE-AGPL](LICENSE-AGPL))
-- Any commercial use, production deployment, embedding, SaaS, or redistribution as product → **requires a commercial license** from the copyright holder (see [LICENSE-COMMERCIAL](LICENSE-COMMERCIAL) and [COMMERCIAL.md](COMMERCIAL.md)).
+Licensed under the **MIT License** (see [LICENSE](LICENSE)).
 
 Copyright (c) 2026 Heywood Geblomi.
 

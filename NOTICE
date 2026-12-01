@@ -2,7 +2,7 @@ NOTICE — Third-party components
 ================================
 
 This distribution includes third-party components that retain their original
-licenses. The dual AGPL + Commercial model applies only to original GeblomiSort
+licenses. The MIT License applies only to original GeblomiSort
 work (Copyright (c) 2026 Heywood Geblomi). It does not re-license the following:
 
 1. pdqsort by Orson Peters (2021)

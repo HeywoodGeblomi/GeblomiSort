@@ -1,7 +1,7 @@
 GeblomiSort hybrid logic, residual automaton, probe, and routing:
   Copyright (c) 2026 GeblomiSort project team
   (Grok, Harper, Lucas, Benjamin, Heywood)
-  Use subject to the project repository license terms as published
+  Use subject to the project repository MIT license terms as published
   on https://github.com/HeywoodGeblomi/GeblomiSort
 
 Third-party components embedded in GeblomiSort.hpp:

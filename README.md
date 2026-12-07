@@ -1,5 +1,39 @@
 # GeblomiSort
 
+This repository is a C++20 header-only adaptive hybrid 1-D sorter: it looks for natural runs, then routes the rest of the input through a short probe and, depending on the probe, a run-merge, pdqsort, or ska_sort path.
+
+### Quickstart
+
+```bash
+# Include path: -I public/geblomi-sort  (drop-in header: public/geblomi-sort/GeblomiSort.hpp)
+g++ -O2 -std=c++20 -I public/geblomi-sort tests/correctness.cpp -o correctness && ./correctness
+g++ -O2 -std=c++20 -I public/geblomi-sort tests/fast_path.cpp -o fast_path && ./fast_path
+g++ -O2 -std=c++20 -I public/geblomi-sort tests/bench.cpp -o charged_bench && ./charged_bench
+python3 bench/meter_header.py
+```
+
+### Reproducible check
+
+| Check | Command | Expected | Recorded (date, host, commit) |
+| --- | --- | --- | --- |
+|  |  |  |  |
+|  |  |  |  |
+|  |  |  |  |
+
+CI on the current branch is `.github/workflows/ace.yml`. Fill this table from a local replay of the correctness, fast-path, and charged-bench commands rather than from earlier write-ups.
+
+### Non-claims
+
+The scope language already in this README, kept as is (see [`NON_CLAIMS.md`](./NON_CLAIMS.md) for the full list):
+
+> - Not a replacement for pdq/ska on all inputs.
+> - Not “beats pdq everywhere.”
+> - Not photonic hardware.
+> - `promote_ready=false` for any universal-win sentence.
+> - A++ not claimed.
+
+---
+
 C++20 header-only adaptive hybrid 1-D sort.
 
 **Include:** `#include "GeblomiSort.hpp"` with `-I public/geblomi-sort`
